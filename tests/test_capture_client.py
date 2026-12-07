@@ -83,6 +83,15 @@ class CapturePaymentTests(unittest.TestCase):
                         capture_client.capture_payment("pay_123", 50000, session)
                 self.assertEqual(len(session.posts), 1)
 
+    def test_capture_raises_for_redirect_statuses(self):
+        for status in (300, 301, 302, 304, 307, 308):
+            with self.subTest(status=status):
+                session = FakeSession(*[FakeResponse(status) for _ in range(10)])
+                with mock.patch.object(capture_client, "time"):
+                    with self.assertRaises(requests.HTTPError):
+                        capture_client.capture_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
+
     def test_capture_retries_are_bounded(self):
         session = FakeSession(*[FakeResponse(500) for _ in range(10)])
         with mock.patch.object(capture_client, "time"):

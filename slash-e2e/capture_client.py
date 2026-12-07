@@ -39,6 +39,11 @@ def capture_payment(payment_id: str, amount: int, session: requests.Session) -> 
             break
         if attempt < MAX_ATTEMPTS:
             time.sleep(2 ** (attempt - 1))
+    if 300 <= response.status_code < 400:
+        raise requests.HTTPError(
+            f"Capture returned redirect status {response.status_code}",
+            response=response,
+        )
     response.raise_for_status()
     return response.json()
 
