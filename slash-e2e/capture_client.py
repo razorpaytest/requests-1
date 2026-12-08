@@ -88,6 +88,7 @@ def capture_payment(
                 json={"amount": amount, "currency": "INR"},
                 headers={"Idempotency-Key": idempotency_key},
                 timeout=5,
+                allow_redirects=False,
             )
         except (requests.Timeout, requests.ConnectionError) as error:
             if attempt == MAX_ATTEMPTS:
@@ -122,6 +123,12 @@ def refund_payment(payment_id: str, amount: int, session: requests.Session) -> d
         REFUND_URL.format(payment_id=quote(payment_id, safe="")),
         json={"amount": amount},
         timeout=5,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise requests.HTTPError(
+            f"Refund returned redirect status {response.status_code}",
+            response=response,
+        )
     response.raise_for_status()
     return response.json()

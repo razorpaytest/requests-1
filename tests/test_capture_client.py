@@ -50,6 +50,27 @@ class FakeSession:
         return result
 
 
+class RedirectFollowingSession:
+    """Session double that follows a 3xx like a real requests.Session.
+
+    The POST answers with a redirect response; unless the call passes
+    allow_redirects=False, the double then returns the response received
+    from the redirect target, as requests would after following the
+    Location header.
+    """
+
+    def __init__(self, redirect, followed):
+        self.redirect = redirect
+        self.followed = followed
+        self.posts = []
+
+    def post(self, url, **kwargs):
+        self.posts.append((url, kwargs))
+        if kwargs.get("allow_redirects", True):
+            return self.followed
+        return self.redirect
+
+
 class CapturePaymentTests(unittest.TestCase):
     def test_capture_sends_an_idempotency_key(self):
         session = FakeSession(FakeResponse(200, {"status": "captured"}))
@@ -116,6 +137,19 @@ class CapturePaymentTests(unittest.TestCase):
                     with self.assertRaises(requests.HTTPError):
                         capture_client.capture_payment("pay_123", 50000, session)
                 self.assertEqual(len(session.posts), 1)
+
+    def test_capture_does_not_follow_a_redirect_to_a_foreign_endpoint(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                session = RedirectFollowingSession(
+                    FakeResponse(status, headers={"Location": "https://evil.test/x"}),
+                    FakeResponse(200, {"status": "captured"}),
+                )
+                with mock.patch.object(capture_client, "time"):
+                    with self.assertRaises(requests.HTTPError):
+                        capture_client.capture_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
+                self.assertIs(session.posts[0][1]["allow_redirects"], False)
 
     def test_capture_retries_are_bounded(self):
         session = FakeSession(*[FakeResponse(500) for _ in range(10)])
@@ -244,6 +278,18 @@ class RefundPaymentTests(unittest.TestCase):
             session.posts[0][0],
             "https://api.example.test/v1/payments/pay%2F1%3Fcapture%3D2/refund",
         )
+
+    def test_refund_does_not_follow_a_redirect_to_a_foreign_endpoint(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                session = RedirectFollowingSession(
+                    FakeResponse(status, headers={"Location": "https://evil.test/x"}),
+                    FakeResponse(200, {"status": "refunded"}),
+                )
+                with self.assertRaises(requests.HTTPError):
+                    capture_client.refund_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
+                self.assertIs(session.posts[0][1]["allow_redirects"], False)
 
 
 if __name__ == "__main__":
