@@ -359,6 +359,16 @@ class RefundPaymentTests(unittest.TestCase):
                 self.assertEqual(len(session.posts), 1)
                 self.assertIs(session.posts[0][1]["allow_redirects"], False)
 
+    def test_refund_raises_for_error_statuses(self):
+        for status in (400, 401, 402, 404, 422, 500, 502, 503, 504):
+            with self.subTest(status=status):
+                session = FakeSession(
+                    *[FakeResponse(status, {"status": "refunded"}) for _ in range(10)]
+                )
+                with self.assertRaises(requests.HTTPError):
+                    capture_client.refund_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
+
     def test_refund_raises_for_unhandled_statuses(self):
         for status in (100, 101, 199, 600, 700, 999):
             with self.subTest(status=status):
