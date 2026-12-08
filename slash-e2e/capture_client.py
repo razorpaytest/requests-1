@@ -10,6 +10,7 @@ CAPTURE_URL = "https://api.example.test/v1/payments/{payment_id}/capture"
 REFUND_URL = "https://api.example.test/v1/payments/{payment_id}/refund"
 
 MAX_ATTEMPTS = 3
+MAX_RETRY_AFTER_SECONDS = 60
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
@@ -17,15 +18,31 @@ def _retry_delay(response: requests.Response, attempt: int) -> int:
     """Seconds to wait before the next attempt for a retryable response.
 
     A numeric Retry-After header, as advertised by a rate-limiting gateway
-    on a 429, is honored; anything else falls back to exponential backoff.
+    on a 429, is honored up to MAX_RETRY_AFTER_SECONDS so a misbehaving
+    gateway cannot stall the caller; anything else falls back to
+    exponential backoff.
     """
     retry_after = response.headers.get("Retry-After")
     if retry_after is not None:
         try:
-            return max(0, int(retry_after))
+            return min(max(0, int(retry_after)), MAX_RETRY_AFTER_SECONDS)
         except ValueError:
             pass
     return 2 ** (attempt - 1)
+
+
+def _decode_body(response: requests.Response, idempotency_key: str) -> dict:
+    """Decode a response body, attaching the idempotency key on failure.
+
+    A malformed body raises requests.JSONDecodeError carrying the key as
+    its ``idempotency_key`` attribute, like every other error raised by
+    capture_payment.
+    """
+    try:
+        return response.json()
+    except requests.JSONDecodeError as error:
+        error.idempotency_key = idempotency_key
+        raise
 
 
 def capture_payment(
@@ -70,7 +87,7 @@ def capture_payment(
             time.sleep(2 ** (attempt - 1))
             continue
         if response.status_code < 300:
-            return response.json()
+            return _decode_body(response, idempotency_key)
         if response.status_code not in RETRYABLE_STATUSES:
             break
         if attempt < MAX_ATTEMPTS:
@@ -87,7 +104,7 @@ def capture_payment(
     except requests.HTTPError as error:
         error.idempotency_key = idempotency_key
         raise
-    return response.json()
+    return _decode_body(response, idempotency_key)
 
 
 def refund_payment(payment_id: str, amount: int, session: requests.Session) -> dict:

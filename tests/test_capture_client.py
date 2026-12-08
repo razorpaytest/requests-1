@@ -28,6 +28,13 @@ class FakeResponse:
             raise requests.HTTPError(f"{self.status_code} response")
 
 
+class MalformedResponse(FakeResponse):
+    """Response double whose body fails to decode as JSON."""
+
+    def json(self):
+        raise requests.JSONDecodeError("Expecting value", "<html>", 0)
+
+
 class FakeSession:
     """Session double that replays canned responses (or errors) in order."""
 
@@ -136,6 +143,14 @@ class CapturePaymentTests(unittest.TestCase):
                 expected = session.posts[0][1]["headers"]["Idempotency-Key"]
                 self.assertEqual(ctx.exception.idempotency_key, expected)
 
+    def test_capture_decode_error_exposes_the_idempotency_key(self):
+        session = FakeSession(MalformedResponse(200))
+        with mock.patch.object(capture_client, "time"):
+            with self.assertRaises(requests.JSONDecodeError) as ctx:
+                capture_client.capture_payment("pay_123", 50000, session)
+        expected = session.posts[0][1]["headers"]["Idempotency-Key"]
+        self.assertEqual(ctx.exception.idempotency_key, expected)
+
     def test_capture_retries_transport_errors_with_one_idempotency_key(self):
         for error in (
             requests.Timeout("timed out"),
@@ -184,6 +199,17 @@ class CapturePaymentTests(unittest.TestCase):
         with mock.patch.object(capture_client, "time") as fake_time:
             capture_client.capture_payment("pay_123", 50000, session)
         fake_time.sleep.assert_called_once_with(1)
+
+    def test_capture_clamps_an_excessive_retry_after_header(self):
+        session = FakeSession(
+            FakeResponse(503, headers={"Retry-After": "3600"}),
+            FakeResponse(200, {"status": "captured"}),
+        )
+        with mock.patch.object(capture_client, "time") as fake_time:
+            capture_client.capture_payment("pay_123", 50000, session)
+        fake_time.sleep.assert_called_once_with(
+            capture_client.MAX_RETRY_AFTER_SECONDS
+        )
 
 
 class RefundPaymentTests(unittest.TestCase):
