@@ -13,6 +13,19 @@ REFUND_URL = "https://api.example.test/v1/payments/{payment_id}/refund"
 MAX_ATTEMPTS = 3
 MAX_RETRY_AFTER_SECONDS = 60
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+# Transport errors that are retried. Like a timeout or connection
+# reset, a response body that breaks while it is being read (raised as
+# ChunkedEncodingError or ContentDecodingError by session.post itself)
+# leaves the capture's outcome ambiguous; resending is safe because
+# every attempt reuses the same Idempotency-Key. Any other
+# requests.RequestException is raised immediately with the key
+# attached.
+RETRYABLE_TRANSPORT_ERRORS = (
+    requests.Timeout,
+    requests.ConnectionError,
+    requests.exceptions.ChunkedEncodingError,
+    requests.exceptions.ContentDecodingError,
+)
 
 
 def _backoff_delay(attempt: int) -> int:
@@ -64,22 +77,25 @@ def capture_payment(
     """Capture a payment with a bounded retry policy.
 
     At most MAX_ATTEMPTS attempts are made in total. Transient gateway
-    errors (429 and the 5xx statuses in RETRYABLE_STATUSES) and transport
-    failures (requests.Timeout, requests.ConnectionError) are retried,
-    waiting between attempts for a numeric Retry-After header when the
-    gateway advertises one and otherwise backing off exponentially
-    (1s, 2s, ...); permanent 4xx responses fail immediately without a
-    retry, and so does any other non-2xx response, such as a redirect,
-    a 1xx, or a 6xx status. Every attempt of a capture sends the same
-    Idempotency-Key header, so a retry after an ambiguous failure
-    cannot capture the payment twice; pass idempotency_key to keep
-    using the same key across invocations, e.g. when re-driving a
-    failed capture from a queue.
+    errors (429 and the 5xx statuses in RETRYABLE_STATUSES) and
+    transport failures (the ambiguous errors in
+    RETRYABLE_TRANSPORT_ERRORS, e.g. requests.Timeout,
+    requests.ConnectionError, or a response body that breaks while it
+    is being read) are retried, waiting between attempts for a numeric
+    Retry-After header when the gateway advertises one and otherwise
+    backing off exponentially (1s, 2s, ...); permanent 4xx responses
+    fail immediately without a retry, and so does any other non-2xx
+    response, such as a redirect, a 1xx, or a 6xx status. Every attempt
+    of a capture sends the same Idempotency-Key header, so a retry
+    after an ambiguous failure cannot capture the payment twice; pass
+    idempotency_key to keep using the same key across invocations,
+    e.g. when re-driving a failed capture from a queue.
     Raises requests.HTTPError when the capture did not succeed, re-raises
-    the final transport error when the gateway could not be reached, and
-    may raise a JSON decoding error for a malformed success body; the
-    raised exception carries the idempotency key as its
-    ``idempotency_key`` attribute.
+    the final transport error when the gateway could not be reached (any
+    other requests.RequestException raised while sending is re-raised
+    the same way, without a retry), and may raise a JSON decoding error
+    for a malformed success body; the raised exception carries the
+    idempotency key as its ``idempotency_key`` attribute.
     """
     if idempotency_key is None:
         idempotency_key = str(uuid.uuid4())
@@ -93,8 +109,10 @@ def capture_payment(
                 timeout=5,
                 allow_redirects=False,
             )
-        except (requests.Timeout, requests.ConnectionError) as error:
-            if attempt == MAX_ATTEMPTS:
+        except requests.RequestException as error:
+            if attempt == MAX_ATTEMPTS or not isinstance(
+                error, RETRYABLE_TRANSPORT_ERRORS
+            ):
                 error.idempotency_key = idempotency_key
                 raise
             time.sleep(_backoff_delay(attempt))
@@ -133,12 +151,23 @@ def capture_payment(
 
 
 def refund_payment(
-    payment_id: str, amount: int, session: requests.Session
+    payment_id: str,
+    amount: int,
+    session: requests.Session,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Refund a payment once; the caller handles a failure."""
+    """Refund a payment once; the caller handles a failure.
+
+    Like a capture, the refund is sent with an Idempotency-Key header
+    (a fresh one unless idempotency_key is supplied), so a retry after
+    an ambiguous failure cannot refund the payment twice.
+    """
+    if idempotency_key is None:
+        idempotency_key = str(uuid.uuid4())
     response = session.post(
         REFUND_URL.format(payment_id=quote(payment_id, safe="")),
         json={"amount": amount},
+        headers={"Idempotency-Key": idempotency_key},
         timeout=5,
         allow_redirects=False,
     )
@@ -148,4 +177,12 @@ def refund_payment(
             response=response,
         )
     response.raise_for_status()
+    if not 200 <= response.status_code < 300:
+        # raise_for_status() raises only for 400-599, so a response that
+        # survives it (a 1xx, or 6xx and beyond) is a nonstandard
+        # failure; never decode it as a successful refund.
+        raise requests.HTTPError(
+            f"Refund returned unhandled status {response.status_code}",
+            response=response,
+        )
     return response.json()

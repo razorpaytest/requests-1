@@ -236,6 +236,46 @@ class CapturePaymentTests(unittest.TestCase):
         self.assertEqual(ctx.exception.idempotency_key, expected)
         self.assertEqual(fake_time.sleep.call_args_list, [mock.call(1), mock.call(2)])
 
+    def test_capture_retries_broken_body_errors_with_one_idempotency_key(self):
+        for error in (
+            requests.exceptions.ChunkedEncodingError("broken body"),
+            requests.exceptions.ContentDecodingError("bad encoding"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                session = FakeSession(error, FakeResponse(200, {"status": "captured"}))
+                with mock.patch.object(capture_client, "time") as fake_time:
+                    result = capture_client.capture_payment("pay_123", 50000, session)
+                self.assertEqual(result, {"status": "captured"})
+                self.assertEqual(len(session.posts), 2)
+                keys = [
+                    kwargs["headers"]["Idempotency-Key"] for _, kwargs in session.posts
+                ]
+                self.assertEqual(len(set(keys)), 1)
+                fake_time.sleep.assert_called_once_with(1)
+
+    def test_capture_raises_final_broken_body_error_with_the_idempotency_key(self):
+        session = FakeSession(
+            *[requests.exceptions.ChunkedEncodingError("broken") for _ in range(5)]
+        )
+        with mock.patch.object(capture_client, "time") as fake_time:
+            with self.assertRaises(requests.exceptions.ChunkedEncodingError) as ctx:
+                capture_client.capture_payment("pay_123", 50000, session)
+        self.assertEqual(len(session.posts), capture_client.MAX_ATTEMPTS)
+        expected = session.posts[0][1]["headers"]["Idempotency-Key"]
+        self.assertEqual(ctx.exception.idempotency_key, expected)
+        self.assertEqual(fake_time.sleep.call_args_list, [mock.call(1), mock.call(2)])
+
+    def test_capture_raises_other_request_errors_immediately_with_the_key(self):
+        session = FakeSession(
+            *[requests.TooManyRedirects("too many redirects") for _ in range(5)]
+        )
+        with mock.patch.object(capture_client, "time"):
+            with self.assertRaises(requests.TooManyRedirects) as ctx:
+                capture_client.capture_payment("pay_123", 50000, session)
+        self.assertEqual(len(session.posts), 1)
+        expected = session.posts[0][1]["headers"]["Idempotency-Key"]
+        self.assertEqual(ctx.exception.idempotency_key, expected)
+
     def test_capture_honors_retry_after_header_on_429(self):
         session = FakeSession(
             FakeResponse(429, headers={"Retry-After": "7"}),
@@ -275,6 +315,22 @@ class RefundPaymentTests(unittest.TestCase):
             "https://api.example.test/v1/payments/pay_123/refund",
         )
 
+    def test_refund_sends_an_idempotency_key(self):
+        session = FakeSession(FakeResponse(200, {"status": "refunded"}))
+        result = capture_client.refund_payment("pay_123", 50000, session)
+        self.assertEqual(result, {"status": "refunded"})
+        headers = session.posts[0][1]["headers"]
+        uuid.UUID(headers["Idempotency-Key"])
+
+    def test_refund_reuses_a_caller_supplied_idempotency_key(self):
+        session = FakeSession(FakeResponse(200, {"status": "refunded"}))
+        capture_client.refund_payment(
+            "pay_123", 50000, session, idempotency_key="pay_123-refund-1"
+        )
+        self.assertEqual(
+            session.posts[0][1]["headers"]["Idempotency-Key"], "pay_123-refund-1"
+        )
+
     def test_refund_keeps_payment_ids_containing_capture(self):
         session = FakeSession(FakeResponse(200, {"status": "refunded"}))
         capture_client.refund_payment("pay_capture_123", 50000, session)
@@ -302,6 +358,16 @@ class RefundPaymentTests(unittest.TestCase):
                     capture_client.refund_payment("pay_123", 50000, session)
                 self.assertEqual(len(session.posts), 1)
                 self.assertIs(session.posts[0][1]["allow_redirects"], False)
+
+    def test_refund_raises_for_unhandled_statuses(self):
+        for status in (100, 101, 199, 600, 700, 999):
+            with self.subTest(status=status):
+                session = FakeSession(
+                    *[FakeResponse(status, {"status": "refunded"}) for _ in range(10)]
+                )
+                with self.assertRaises(requests.HTTPError):
+                    capture_client.refund_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
 
 
 if __name__ == "__main__":
