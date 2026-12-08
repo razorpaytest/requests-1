@@ -85,6 +85,20 @@ class CapturePaymentTests(unittest.TestCase):
             capture_client.capture_payment("pay_123", 50000, session)
         self.assertEqual(fake_time.sleep.call_args_list, [mock.call(1), mock.call(2)])
 
+    def test_both_retry_paths_share_the_backoff_policy(self):
+        session = FakeSession(
+            requests.Timeout("timed out"),
+            FakeResponse(503),
+            FakeResponse(200, {"status": "captured"}),
+        )
+        with mock.patch.object(
+            capture_client, "_backoff_delay", return_value=5
+        ) as fake_backoff:
+            with mock.patch.object(capture_client, "time") as fake_time:
+                capture_client.capture_payment("pay_123", 50000, session)
+        self.assertEqual(fake_backoff.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(fake_time.sleep.call_args_list, [mock.call(5), mock.call(5)])
+
     def test_capture_does_not_retry_permanent_errors(self):
         for status in (400, 401, 402, 404, 422):
             with self.subTest(status=status):
@@ -128,9 +142,7 @@ class CapturePaymentTests(unittest.TestCase):
                 "pay_123", 50000, session, idempotency_key="pay_123-capture-1"
             )
         self.assertEqual(result, {"status": "captured"})
-        keys = [
-            kwargs["headers"]["Idempotency-Key"] for _, kwargs in session.posts
-        ]
+        keys = [kwargs["headers"]["Idempotency-Key"] for _, kwargs in session.posts]
         self.assertEqual(keys, ["pay_123-capture-1", "pay_123-capture-1"])
 
     def test_capture_error_exposes_the_idempotency_key(self):
@@ -157,16 +169,13 @@ class CapturePaymentTests(unittest.TestCase):
             requests.ConnectionError("connection dropped"),
         ):
             with self.subTest(error=type(error).__name__):
-                session = FakeSession(
-                    error, FakeResponse(200, {"status": "captured"})
-                )
+                session = FakeSession(error, FakeResponse(200, {"status": "captured"}))
                 with mock.patch.object(capture_client, "time") as fake_time:
                     result = capture_client.capture_payment("pay_123", 50000, session)
                 self.assertEqual(result, {"status": "captured"})
                 self.assertEqual(len(session.posts), 2)
                 keys = [
-                    kwargs["headers"]["Idempotency-Key"]
-                    for _, kwargs in session.posts
+                    kwargs["headers"]["Idempotency-Key"] for _, kwargs in session.posts
                 ]
                 self.assertEqual(len(set(keys)), 1)
                 fake_time.sleep.assert_called_once_with(1)
@@ -207,9 +216,7 @@ class CapturePaymentTests(unittest.TestCase):
         )
         with mock.patch.object(capture_client, "time") as fake_time:
             capture_client.capture_payment("pay_123", 50000, session)
-        fake_time.sleep.assert_called_once_with(
-            capture_client.MAX_RETRY_AFTER_SECONDS
-        )
+        fake_time.sleep.assert_called_once_with(capture_client.MAX_RETRY_AFTER_SECONDS)
 
 
 class RefundPaymentTests(unittest.TestCase):

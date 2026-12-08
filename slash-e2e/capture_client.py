@@ -14,6 +14,15 @@ MAX_RETRY_AFTER_SECONDS = 60
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
+def _backoff_delay(attempt: int) -> int:
+    """Exponential backoff in seconds (1s, 2s, ...) for a 1-based attempt.
+
+    Shared by the transport-error and retryable-response paths so the
+    backoff policy stays identical in both.
+    """
+    return 2 ** (attempt - 1)
+
+
 def _retry_delay(response: requests.Response, attempt: int) -> int:
     """Seconds to wait before the next attempt for a retryable response.
 
@@ -28,7 +37,7 @@ def _retry_delay(response: requests.Response, attempt: int) -> int:
             return min(max(0, int(retry_after)), MAX_RETRY_AFTER_SECONDS)
         except ValueError:
             pass
-    return 2 ** (attempt - 1)
+    return _backoff_delay(attempt)
 
 
 def _decode_body(response: requests.Response, idempotency_key: str) -> dict:
@@ -84,7 +93,7 @@ def capture_payment(
             if attempt == MAX_ATTEMPTS:
                 error.idempotency_key = idempotency_key
                 raise
-            time.sleep(2 ** (attempt - 1))
+            time.sleep(_backoff_delay(attempt))
             continue
         if response.status_code < 300:
             return _decode_body(response, idempotency_key)
