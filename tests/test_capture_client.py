@@ -1,15 +1,9 @@
-import importlib.util
 import unittest
 import uuid
-from pathlib import Path
 from unittest import mock
 
 import requests
-
-_MODULE_PATH = Path(__file__).parent.parent / "slash-e2e" / "capture_client.py"
-_SPEC = importlib.util.spec_from_file_location("capture_client", _MODULE_PATH)
-capture_client = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(capture_client)
+from requests import capture_client
 
 
 class FakeResponse:

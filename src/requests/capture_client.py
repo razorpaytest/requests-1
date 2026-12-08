@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from typing import Any
 from urllib.parse import quote
 
 import requests
@@ -40,7 +41,7 @@ def _retry_delay(response: requests.Response, attempt: int) -> int:
     return _backoff_delay(attempt)
 
 
-def _decode_body(response: requests.Response, idempotency_key: str) -> dict:
+def _decode_body(response: requests.Response, idempotency_key: str) -> dict[str, Any]:
     """Decode a response body, attaching the idempotency key on failure.
 
     A malformed body raises requests.JSONDecodeError carrying the key as
@@ -59,7 +60,7 @@ def capture_payment(
     amount: int,
     session: requests.Session,
     idempotency_key: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Capture a payment with a bounded retry policy.
 
     At most MAX_ATTEMPTS attempts are made in total. Transient gateway
@@ -104,6 +105,10 @@ def capture_payment(
             break
         if attempt < MAX_ATTEMPTS:
             time.sleep(_retry_delay(response, attempt))
+    # Every path out of the loop leaves a response behind: the last
+    # transport error re-raises, so response is only None if the loop
+    # never ran.
+    assert response is not None
     if 300 <= response.status_code < 400:
         error = requests.HTTPError(
             f"Capture returned redirect status {response.status_code}",
@@ -127,7 +132,9 @@ def capture_payment(
     raise error
 
 
-def refund_payment(payment_id: str, amount: int, session: requests.Session) -> dict:
+def refund_payment(
+    payment_id: str, amount: int, session: requests.Session
+) -> dict[str, Any]:
     """Refund a payment once; the caller handles a failure."""
     response = session.post(
         REFUND_URL.format(payment_id=quote(payment_id, safe="")),
