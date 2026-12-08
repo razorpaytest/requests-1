@@ -13,7 +13,12 @@ _SPEC.loader.exec_module(capture_client)
 
 
 class FakeResponse:
-    """Minimal response double used to exercise the capture client."""
+    """Minimal response double used to exercise the capture client.
+
+    raise_for_status mirrors requests.Response and raises only for
+    400-599, so nonstandard statuses outside that range reach the
+    client just as they would with the real class.
+    """
 
     def __init__(self, status_code, payload=None, headers=None):
         self.status_code = status_code
@@ -24,7 +29,7 @@ class FakeResponse:
         return self._payload
 
     def raise_for_status(self):
-        if self.status_code >= 400:
+        if 400 <= self.status_code < 600:
             raise requests.HTTPError(f"{self.status_code} response")
 
 
@@ -137,6 +142,19 @@ class CapturePaymentTests(unittest.TestCase):
                     with self.assertRaises(requests.HTTPError):
                         capture_client.capture_payment("pay_123", 50000, session)
                 self.assertEqual(len(session.posts), 1)
+
+    def test_capture_raises_for_unhandled_statuses(self):
+        for status in (100, 101, 199, 600, 700, 999):
+            with self.subTest(status=status):
+                session = FakeSession(
+                    *[FakeResponse(status, {"status": "captured"}) for _ in range(10)]
+                )
+                with mock.patch.object(capture_client, "time"):
+                    with self.assertRaises(requests.HTTPError) as ctx:
+                        capture_client.capture_payment("pay_123", 50000, session)
+                self.assertEqual(len(session.posts), 1)
+                expected = session.posts[0][1]["headers"]["Idempotency-Key"]
+                self.assertEqual(ctx.exception.idempotency_key, expected)
 
     def test_capture_does_not_follow_a_redirect_to_a_foreign_endpoint(self):
         for status in (301, 302, 303, 307, 308):

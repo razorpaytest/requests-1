@@ -68,10 +68,12 @@ def capture_payment(
     waiting between attempts for a numeric Retry-After header when the
     gateway advertises one and otherwise backing off exponentially
     (1s, 2s, ...); permanent 4xx responses fail immediately without a
-    retry. Every attempt of a capture sends the same Idempotency-Key
-    header, so a retry after an ambiguous failure cannot capture the
-    payment twice; pass idempotency_key to keep using the same key across
-    invocations, e.g. when re-driving a failed capture from a queue.
+    retry, and so does any other non-2xx response, such as a redirect,
+    a 1xx, or a 6xx status. Every attempt of a capture sends the same
+    Idempotency-Key header, so a retry after an ambiguous failure
+    cannot capture the payment twice; pass idempotency_key to keep
+    using the same key across invocations, e.g. when re-driving a
+    failed capture from a queue.
     Raises requests.HTTPError when the capture did not succeed, re-raises
     the final transport error when the gateway could not be reached, and
     may raise a JSON decoding error for a malformed success body; the
@@ -96,7 +98,7 @@ def capture_payment(
                 raise
             time.sleep(_backoff_delay(attempt))
             continue
-        if response.status_code < 300:
+        if 200 <= response.status_code < 300:
             return _decode_body(response, idempotency_key)
         if response.status_code not in RETRYABLE_STATUSES:
             break
@@ -114,7 +116,15 @@ def capture_payment(
     except requests.HTTPError as error:
         error.idempotency_key = idempotency_key
         raise
-    return _decode_body(response, idempotency_key)
+    # raise_for_status() raises only for 400-599, so a response that
+    # survives it (1xx, or 6xx and beyond) is a nonstandard failure;
+    # never decode it as a successful capture.
+    error = requests.HTTPError(
+        f"Capture returned unhandled status {response.status_code}",
+        response=response,
+    )
+    error.idempotency_key = idempotency_key
+    raise error
 
 
 def refund_payment(payment_id: str, amount: int, session: requests.Session) -> dict:
