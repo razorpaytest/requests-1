@@ -1,0 +1,22 @@
+openapi: 3.0.3
+info:
+  title: Requests example API
+  version: 1.0.0
+paths:
+  /status:
+    get:
+      operationId: getStatus
+      responses:
+        "200":
+          description: The service status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+components:
+  schemas:
+    Status:
+      type: object
+      properties:
+        ok:
+          type: boolean
