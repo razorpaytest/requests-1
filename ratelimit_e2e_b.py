@@ -1,3 +1,4 @@
+"""Rate-limit E2E helper module."""
 import os
 import sqlite3
 import subprocess
