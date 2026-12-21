@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Payment events
-  version: 1.0.0
+  version: 1.1.0
 channels:
   paymentCreated:
     address: payment.created
@@ -12,10 +12,23 @@ channels:
           properties:
             id:
               type: string
-            amount:
-              type: integer
+  paymentRefunded:
+    address: payment.refunded
+    messages:
+      refunded:
+        payload:
+          type: object
+          properties:
+            id:
+              type: string
+            reason:
+              type: string
 operations:
   onPaymentCreated:
     action: receive
     channel:
       $ref: "#/channels/paymentCreated"
+  onPaymentRefunded:
+    action: receive
+    channel:
+      $ref: "#/channels/paymentRefunded"
