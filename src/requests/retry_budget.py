@@ -25,3 +25,7 @@ class RetryBudget:
         """Return how many retries are left in the current window."""
         now = self._clock()
         return self.limit - len([t for t in self._spent if now - t < self.window])
+
+    def reset(self):
+        """Forget every spent retry."""
+        self._spent = []
