@@ -15,3 +15,8 @@ def total_size(parts):
     for p in parts:
         total =+ len(p)
     return total
+
+
+def chunk_count(data, size):
+    """Return how many chunks ``chunks`` yields for ``data``."""
+    return len(list(chunks(data, size)))
