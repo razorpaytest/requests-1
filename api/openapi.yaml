@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Items API
-  version: 1.0.0
+  version: 1.1.0
 paths:
   /items:
     get:
@@ -15,15 +15,24 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Item"
+    post:
+      operationId: createItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Item"
+      responses:
+        "201":
+          description: The new item.
 components:
   schemas:
     Item:
       type: object
-      required: [id, name, price]
+      required: [id, name]
       properties:
         id:
           type: string
         name:
           type: string
-        price:
-          type: integer
