@@ -1,0 +1,21 @@
+asyncapi: 3.0.0
+info:
+  title: Payment events
+  version: 1.0.0
+channels:
+  paymentCreated:
+    address: payment.created
+    messages:
+      created:
+        payload:
+          type: object
+          properties:
+            id:
+              type: string
+            amount:
+              type: integer
+operations:
+  onPaymentCreated:
+    action: receive
+    channel:
+      $ref: "#/channels/paymentCreated"
