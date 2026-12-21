@@ -4,7 +4,12 @@ version = 3
 
 [[package]]
 name = "itoa"
-version = "1.0.10"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "ryu"
+version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
@@ -12,4 +17,5 @@ name = "visrev"
 version = "0.1.0"
 dependencies = [
  "itoa",
+ "ryu",
 ]
