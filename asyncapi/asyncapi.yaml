@@ -1,7 +1,7 @@
 asyncapi: 3.0.0
 info:
   title: Payment events
-  version: 1.0.0
+  version: 2.0.0
 channels:
   paymentCreated:
     address: payment.created
@@ -9,11 +9,12 @@ channels:
       created:
         payload:
           type: object
+          required: [id, amount]
           properties:
             id:
               type: string
             amount:
-              type: integer
+              type: string
 operations:
   onPaymentCreated:
     action: receive
