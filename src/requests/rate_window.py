@@ -20,3 +20,6 @@ class RateWindow:
     def remaining(self):
         now = self._clock()
         return self.limit - len([t for t in self._hits if now - t <= self.window])
+
+    def reset(self):
+        self._hits = []
