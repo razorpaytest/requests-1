@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Items API
-  version: 1.0.0
+  version: 1.1.0
 paths:
   /items:
     get:
@@ -27,3 +27,5 @@ components:
           type: string
         price:
           type: integer
+        currency:
+          type: string
