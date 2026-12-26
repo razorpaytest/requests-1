@@ -1,18 +1,26 @@
 """A small retry budget for repeated requests."""
 
+from __future__ import annotations
+
 import time
+from collections.abc import Callable
 
 
 class RetryBudget:
     """Allow at most ``limit`` retries in each ``window`` seconds."""
 
-    def __init__(self, limit=10, window=60.0, clock=time.monotonic):
-        self.limit = limit
-        self.window = window
-        self._clock = clock
-        self._spent = []
+    def __init__(
+        self,
+        limit: int = 10,
+        window: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.limit: int = limit
+        self.window: float = window
+        self._clock: Callable[[], float] = clock
+        self._spent: list[float] = []
 
-    def try_spend(self):
+    def try_spend(self) -> bool:
         """Spend one retry. Return False when the budget is used up."""
         now = self._clock()
         self._spent = [t for t in self._spent if now - t < self.window]
@@ -21,11 +29,11 @@ class RetryBudget:
         self._spent.append(now)
         return True
 
-    def remaining(self):
+    def remaining(self) -> int:
         """Return how many retries are left in the current window."""
         now = self._clock()
         return self.limit - len([t for t in self._spent if now - t < self.window])
 
-    def reset(self):
+    def reset(self) -> None:
         """Forget every spent retry."""
         self._spent = []
