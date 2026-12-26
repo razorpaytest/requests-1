@@ -23,6 +23,3 @@ class RateWindow:
 
     def reset(self):
         self._hits = []
-
-    def count(self):
-        return len(self._hits)
